@@ -18,6 +18,7 @@ from typing import Callable, Optional
 
 import numpy as np
 import torch
+from scipy.stats import qmc
 
 # Project folders, independent of the folder the notebook runs in
 ANALYSIS_DIR = Path(__file__).resolve().parent
@@ -185,3 +186,163 @@ def collect_avg_hidden_states(model, system, envs, seed, steps=3000):
 
     # The model computes in float32, so the average is stored in float32 as well
     return (hidden_sum / steps).astype(np.float32)
+
+
+# ---------------------------------------------------------------------------------------------
+# Trials as in training, shared by K-Means, the linear probe and constrained Ward clustering.
+# The code is taken from the constrained Ward notebook of Z. Fang.
+# ---------------------------------------------------------------------------------------------
+
+def make_task_set(bounds, n, seed=0):
+    """Draw task-parameter vectors that cover a box evenly.
+
+    One parameter: an evenly spaced grid, end points included.  Several parameters: a scrambled
+    Halton sequence (even coverage for any number of points).
+
+    Parameters
+    ----------
+    bounds : dict[str, tuple[float, float]]
+        {parameter name: (low, high)}, d entries.  The names must be keyword arguments of the
+        environment.
+    n : int
+        Number of tasks K to generate.
+    seed : int, default 0
+        Seed of the scrambled Halton sequence (ignored when d == 1).
+
+    Returns
+    -------
+    keys : list[str], length d
+        Parameter names, in the order of the columns of `theta`.
+    theta : ndarray, shape (n, d)
+        One task per row, in the original units (low <= value <= high).
+    """
+    keys = list(bounds)
+    lo = np.array([bounds[k][0] for k in keys], dtype=float)
+    hi = np.array([bounds[k][1] for k in keys], dtype=float)
+    if len(keys) == 1:
+        u = np.linspace(0.0, 1.0, n)[:, None]
+    else:
+        u = qmc.Halton(d=len(keys), scramble=True, seed=seed).random(n)
+    return keys, lo + u * (hi - lo)
+
+
+@torch.no_grad()
+def collect(model, system, tasks, n_trials, steps=1024, stride=4, seed=0):
+    """Roll out `n_trials` independent trials for every task and store the GRU hidden states.
+
+    The hidden state starts at zero in every trial and is not reset at episode boundaries. The
+    agent acts deterministically (`select_action`), so this works for all systems.
+
+    Parameters
+    ----------
+    model : torch.nn.Module
+        RL2 policy of the system.
+    system : analysis_utils.System
+        System that creates the environments and defines the action space.
+    tasks : list[dict], length K
+        One dict of environment keyword arguments per task, e.g. {"wind_mag": 1.3}.
+    n_trials : int
+        Independent trials per task.
+    steps : int, default 1024
+        Length of a trial in environment steps (several episodes follow each other in a trial).
+    stride : int, default 4
+        Store every `stride`-th step, because h[t + 1] is highly correlated with h[t].
+    seed : int, default 0
+        Seed for the environment reset and for torch.
+
+    Returns
+    -------
+    dict of ndarray
+        N = K * n_trials * S rows, with S = ceil(steps / stride) stored steps per trial.
+            "h"         (N, H)  hidden state after the model processed step t
+            "task_idx"  (N,)    task index in 0 .. K-1
+            "trial"     (N,)    trial index in 0 .. n_trials-1
+            "t"         (N,)    step inside the trial (0, stride, 2 * stride, ...)
+            "prev_done" (N,)    1.0 at t = 0 and on the step right after an episode ended
+    """
+    model.eval()
+    K = len(tasks)
+    n_env = K * n_trials
+    envs = system.make_envs([dict(task) for task in tasks for _ in range(n_trials)])
+
+    torch.manual_seed(seed)
+    obs, _ = envs.reset(seed=seed)
+
+    h = None
+    if system.is_discrete:
+        prev_a = torch.zeros(n_env, dtype=torch.long)
+    else:
+        prev_a = torch.zeros(n_env, system.action_dim)
+    prev_r = np.zeros(n_env, dtype=np.float32)
+    prev_done = np.ones(n_env, dtype=np.float32)
+
+    store_steps = list(range(0, steps, stride))
+    H = np.zeros((n_env, len(store_steps), model.h_dim), dtype=np.float32)
+    PD = np.zeros((n_env, len(store_steps)), dtype=np.float32)
+
+    j = 0
+    for t in range(steps):
+        policy_out, _, h = model(
+            torch.as_tensor(obs, dtype=torch.float32).unsqueeze(0),
+            prev_a.unsqueeze(0),
+            torch.as_tensor(prev_r).view(1, n_env, 1),
+            torch.as_tensor(prev_done).view(1, n_env, 1),
+            h,
+        )
+        action = select_action(system, policy_out)
+
+        if t % stride == 0:
+            H[:, j] = h.squeeze(0).cpu().numpy()
+            PD[:, j] = prev_done
+            j += 1
+
+        obs, reward, terminated, truncated, _ = envs.step(action.cpu().numpy())
+        prev_a = action
+        prev_r = np.asarray(reward, dtype=np.float32)
+        prev_done = np.logical_or(terminated, truncated).astype(np.float32)
+    envs.close()
+
+    S = len(store_steps)
+    return {
+        "h": H.reshape(-1, model.h_dim),
+        "task_idx": np.repeat(np.repeat(np.arange(K), n_trials), S),
+        "trial": np.repeat(np.tile(np.arange(n_trials), K), S),
+        "t": np.tile(np.asarray(store_steps), n_env),
+        "prev_done": PD.reshape(-1),
+    }
+
+
+def select(data, mask):
+    """Keep only the rows of every array in `data` where `mask` is True."""
+    return {key: values[mask] for key, values in data.items()}
+
+
+# Ranges of steps within a trial for the evaluation of single hidden states over time, the same
+# for all analysis methods (the last range is open-ended)
+TIME_BINS = [0, 32, 64, 128, 256, 512, 1024, 10 ** 9]
+
+
+def task_means(trial_means, trial_counts, trials=None):
+    """Average hidden state of every task over its trials.
+
+    The average of every trial is weighted by its number of kept hidden states, so the result is
+    the average of all kept hidden states of the task in these trials.
+
+    Parameters
+    ----------
+    trial_means : ndarray, shape (K, n_trials, H)
+        Average hidden state of every task and trial.
+    trial_counts : ndarray, shape (K, n_trials)
+        Number of kept hidden states of every task and trial.
+    trials : ndarray of bool, shape (n_trials,), optional
+        Trials to use; all trials if None.
+
+    Returns
+    -------
+    ndarray, shape (K, H)
+    """
+    if trials is None:
+        trials = np.ones(trial_means.shape[1], dtype=bool)
+    weights = trial_counts[:, trials].astype(np.float64)
+    sums = (trial_means[:, trials].astype(np.float64) * weights[:, :, None]).sum(axis=1)
+    return sums / weights.sum(axis=1, keepdims=True)

@@ -3,6 +3,8 @@
     "python.analysis.extraPaths": [
         "experiments",
         "experiments/analysis",
-        "experiments/analysis/kmeans"
+        "experiments/analysis/kmeans",
+        "experiments/analysis/linear_probe",
+        "experiments/analysis/constrained_ward"
     ]
 }
