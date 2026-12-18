@@ -26,7 +26,8 @@ class CartPoleEnvWithWind(CartPoleEnv):
     def __init__(self, force_mag=10.0, wind_mag=0, **kwargs):
         super().__init__(**kwargs)
         self.force_mag = force_mag
-        assert wind_mag >= -5 and wind_mag <=5, "The wind mag should within [-5, 5]"
+        # Training draws wind_mag from [-5, 5]. Larger values are allowed for the tasks outside
+        # the training range (experiments/analysis/ood)
         self.wind_mag = wind_mag
 
     def step(self, action):

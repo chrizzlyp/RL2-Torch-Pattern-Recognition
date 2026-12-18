@@ -20,7 +20,8 @@ import os
 class PendlumEnvWithWind(PendulumEnv):
     def __init__(self, wind_torque=0.0):
         super().__init__()
-        assert wind_torque >= -0.5 and wind_torque <= 0.5, "Wind torque must be between -0.5 and 0.5"
+        # Training draws wind_torque from [-0.5, 0.5]. Larger values are allowed for the tasks
+        # outside the training range (experiments/analysis/ood)
         self.wind_torque = wind_torque
 
     def step(self, u):

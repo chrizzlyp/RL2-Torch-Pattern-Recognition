@@ -815,7 +815,7 @@ def evaluate(cm, dev, test, dev_theta, test_theta, keys, t0, n_local=3):
     res : dict
         "k" (int); "acc", "acc_adjacent", "acc_interior", "frac_interior" (float);
         "by_t": list of {"t_lo", "t_hi", "n", "acc", "acc_adjacent"}, one per bin of T_BINS;
-        "probe": {"h": {parameter name: {"mae": float, "r2": float}}}.
+        "probe": {"h": {parameter name: {"mae": float}}}.
     aux : dict
         "Zt"   (N_test, D)  whitened test states
         "pred" (N_test,)    assigned cluster
@@ -863,8 +863,7 @@ def evaluate(cm, dev, test, dev_theta, test_theta, keys, t0, n_local=3):
     for j, key in enumerate(keys):
         p = _probe(Xtr, dev_th[dev_late, j], Xte)
         y = th[late, j]
-        probe[key] = {"mae": float(np.abs(p - y).mean()),
-                      "r2": float(1 - ((p - y) ** 2).sum() / ((y - y.mean()) ** 2).sum())}
+        probe[key] = {"mae": float(np.abs(p - y).mean())}
         probe_pred.append(p)
     res["probe"] = {"h": probe}
 
