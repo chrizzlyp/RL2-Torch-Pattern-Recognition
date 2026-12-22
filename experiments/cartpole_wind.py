@@ -117,11 +117,15 @@ class RewardShapingWrapper(Wrapper):
         reward = self.modify_reward(observation, reward)
         return observation, reward, terminated, truncated, info
 
-    def modify_reward(self, observation, reward):
+    def modify_reward(self, observation, reward, pos_weight=0.0):
         # Define custom reward modification logic
         # For example, add a penalty if the pole angle is too high
+        # pos_weight = 0: the reward cos(pole angle) that checkpoints/cartpole_wind.pt was trained with.
+        # The agent gets the previous reward as input, so a different reward changes its hidden states.
+        # Upstream uses pos_weight = 0.1 for new training runs.
+        pos = observation[0]
         pole_angle = observation[2]
-        reward = np.cos(pole_angle)
+        reward = float(np.cos(pole_angle) - pos_weight*np.abs(pos))
         return reward
 
 
