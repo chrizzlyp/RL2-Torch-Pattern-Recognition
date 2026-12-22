@@ -24,7 +24,10 @@ from scipy.stats import qmc
 ANALYSIS_DIR = Path(__file__).resolve().parent
 EXPERIMENTS_DIR = ANALYSIS_DIR.parent
 ROOT_DIR = EXPERIMENTS_DIR.parent
-CHECKPOINT_DIR = ROOT_DIR / "checkpoints"
+# Trained RL² models (.pt) in the project's checkpoints/
+MODEL_DIR = ROOT_DIR / "checkpoints"
+# Results of the analysis notebooks (cluster models, probes, hidden states, scores)
+CHECKPOINT_DIR = ANALYSIS_DIR / "checkpoints"
 
 # The system files live in experiments/, the agent and utils in the project root
 for path in (ROOT_DIR, EXPERIMENTS_DIR):
@@ -104,7 +107,7 @@ def load_model(system):
     """Create the RL2 model of a system and load its trained weights"""
     model = system.model_factory()
     checkpoint = torch.load(
-        CHECKPOINT_DIR / system.checkpoint, map_location=torch.device("cpu")
+        MODEL_DIR / system.checkpoint, map_location=torch.device("cpu")
     )
 
     # Support both checkpoint formats
