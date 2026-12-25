@@ -19,6 +19,7 @@ from typing import Callable, Optional
 import numpy as np
 import torch
 from scipy.stats import qmc
+from sklearn.covariance import LedoitWolf
 
 # Project folders, independent of the folder the notebook runs in
 ANALYSIS_DIR = Path(__file__).resolve().parent
@@ -349,3 +350,29 @@ def task_means(trial_means, trial_counts, trials=None):
     weights = trial_counts[:, trials].astype(np.float64)
     sums = (trial_means[:, trials].astype(np.float64) * weights[:, :, None]).sum(axis=1)
     return sums / weights.sum(axis=1, keepdims=True)
+
+
+def within_task_whitening(hidden_states, task_idx):
+    """Whitening matrix of the covariance of the hidden states around the mean of their task.
+
+    All tasks share one covariance, estimated with Ledoit-Wolf shrinkage so that it can be
+    inverted even if some hidden units hardly change. After multiplying with the returned matrix,
+    the Euclidean distance is the Mahalanobis distance. K-Means and the OOD score use it.
+
+    Parameters
+    ----------
+    hidden_states : ndarray, shape (N, H)
+    task_idx : ndarray of int, shape (N,)
+        Task (0 .. K-1) of every hidden state.
+
+    Returns
+    -------
+    L : ndarray, shape (H, H)
+        Cholesky factor of the inverse covariance (inverse covariance = L @ L.T).
+    """
+    hidden_states = np.asarray(hidden_states, dtype=np.float64)
+    K = int(task_idx.max()) + 1
+    means = np.stack([hidden_states[task_idx == k].mean(axis=0) for k in range(K)])
+    deviations = hidden_states - means[task_idx]
+    precision = LedoitWolf(assume_centered=True).fit(deviations).precision_
+    return np.linalg.cholesky(precision)

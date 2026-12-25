@@ -18,10 +18,9 @@ import dataclasses
 
 import numpy as np
 from gymnasium.vector import VectorWrapper
-from sklearn.covariance import LedoitWolf
 from sklearn.metrics import roc_auc_score
 
-from analysis_utils import collect
+from analysis_utils import collect, within_task_whitening
 
 # Tasks outside the training range: the edge of the range times these factors, on both sides
 OOD_FACTORS = np.round(np.arange(1.1, 1.85, 0.1), 2)
@@ -58,7 +57,7 @@ def fit_mahalanobis(hidden_states, task_idx):
     """Mean of every task and the shared covariance of the hidden states around their task mean.
 
     The covariance is estimated with Ledoit-Wolf shrinkage, so that it can be inverted even if
-    some hidden units hardly change.
+    some hidden units hardly change (`within_task_whitening`, the same whitening as for K-Means).
 
     Parameters
     ----------
@@ -77,9 +76,7 @@ def fit_mahalanobis(hidden_states, task_idx):
     hidden_states = np.asarray(hidden_states, dtype=np.float64)
     K = int(task_idx.max()) + 1
     means = np.stack([hidden_states[task_idx == k].mean(axis=0) for k in range(K)])
-    deviations = hidden_states - means[task_idx]
-    precision = LedoitWolf(assume_centered=True).fit(deviations).precision_
-    L = np.linalg.cholesky(precision)
+    L = within_task_whitening(hidden_states, task_idx)
     return means @ L, L
 
 
