@@ -35,8 +35,10 @@ for path in (ROOT_DIR, EXPERIMENTS_DIR):
     if str(path) not in sys.path:
         sys.path.insert(0, str(path))
 
+import ant_wind_ga
 import cartpole_wind
 import halfcheetah_action
+import hopper_wind_ga
 import pendulum_wind
 
 
@@ -47,7 +49,8 @@ class System:
     sample_tasks_eval: Callable  # evenly spaced tasks
     sample_tasks_train: Callable  # random tasks as in training
     checkpoint: str  # file name in checkpoints/
-    parameter_name: str  # task parameter: the environment variable that defines a task
+    # Task parameter: the environment variable that defines a task, or a tuple of several
+    parameter_name: str | tuple
     is_discrete: bool
     action_dim: int
     action_low: Optional[float] = None
@@ -89,19 +92,49 @@ SYSTEMS = {
         action_low=-1.0,
         action_high=1.0,
     ),
+    # Two task parameters: wind on the torso and gravitational acceleration
+    "hopper": System(
+        model_factory=hopper_wind_ga.hopper_model_factory,
+        make_envs=hopper_wind_ga.make_envs,
+        sample_tasks_eval=hopper_wind_ga.sample_tasks_eval,
+        sample_tasks_train=hopper_wind_ga.sample_tasks_train,
+        checkpoint="hopper_wind_ga.pt",
+        parameter_name=("wind_mag", "ga"),
+        is_discrete=False,
+        action_dim=3,
+        action_low=-1.0,
+        action_high=1.0,
+    ),
+    "ant": System(
+        model_factory=ant_wind_ga.ant_model_factory,
+        make_envs=ant_wind_ga.make_envs,
+        sample_tasks_eval=ant_wind_ga.sample_tasks_eval,
+        sample_tasks_train=ant_wind_ga.sample_tasks_train,
+        checkpoint="ant_wind_ga.pt",
+        parameter_name=("wind_mag", "ga"),
+        is_discrete=False,
+        action_dim=8,
+        action_low=-1.0,
+        action_high=1.0,
+    ),
 }
 
 
 def set_seeds(seed):
-    """CartPole samples its random tasks with random, Pendulum and HalfCheetah with np.random"""
+    """CartPole, Hopper and Ant sample their random tasks with random, Pendulum and HalfCheetah with np.random"""
     random.seed(seed)
     np.random.seed(seed)
     torch.manual_seed(seed)
 
 
 def task_parameters(system, task_configs):
-    """Task parameter of every task config (e.g. the wind magnitude) as an array"""
-    return np.array([cfg[system.parameter_name] for cfg in task_configs])
+    """Task parameter of every task config (e.g. the wind magnitude) as an array.
+
+    Shape (n,) for one parameter, (n, d) for d parameters, in the order of `parameter_name`.
+    """
+    if isinstance(system.parameter_name, str):
+        return np.array([cfg[system.parameter_name] for cfg in task_configs])
+    return np.array([[cfg[name] for name in system.parameter_name] for cfg in task_configs])
 
 
 def load_model(system):

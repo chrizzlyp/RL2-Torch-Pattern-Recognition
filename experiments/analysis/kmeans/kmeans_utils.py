@@ -31,13 +31,14 @@ def sort_clusters_by_task_parameter(labels, parameters, k):
     """Sort the clusters by their mean task parameter and number them in this order.
 
     Cluster 1 has the most negative mean task parameter, cluster k the most positive.
+    With several task parameters (parameters of shape (K, d)), the first one decides the order.
     Returns the mean task parameter of every cluster, the clusters sorted by it,
     and the number of every cluster.
     """
     cluster_means = np.array(
-        [parameters[labels == cluster].mean() for cluster in range(k)]
+        [parameters[labels == cluster].mean(axis=0) for cluster in range(k)]
     )
-    cluster_order = np.argsort(cluster_means)
+    cluster_order = np.argsort(cluster_means if cluster_means.ndim == 1 else cluster_means[:, 0])
     cluster_number = np.empty(k, dtype=int)
     cluster_number[cluster_order] = np.arange(1, k + 1)
     return cluster_means, cluster_order, cluster_number
